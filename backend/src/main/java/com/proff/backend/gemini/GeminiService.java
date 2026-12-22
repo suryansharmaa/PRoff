@@ -11,11 +11,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import tools.jackson.databind.JsonNode;
 
 import static com.proff.backend.gemini.GeminiException.Reason.*;
 
 @Service
 public class GeminiService {
+    private static final int MAX_JSON_OUTPUT_TOKENS = 4096;
+
     private final RestClient client;
     private final String model;
 
@@ -25,15 +28,33 @@ public class GeminiService {
     }
 
     public String generateText(String prompt) {
+        validatePrompt(prompt);
+        return execute(new GeminiRequest(model, prompt, false));
+    }
+
+    public String generateJson(String prompt, JsonNode schema) {
+        validatePrompt(prompt);
+        if (schema == null || !schema.isObject() || schema.isEmpty()) {
+            throw new IllegalArgumentException("Schema must be a non-empty JSON object");
+        }
+
+        var format = new GeminiRequest.ResponseFormat("text", "application/json", schema);
+        var config = new GeminiRequest.GenerationConfig(MAX_JSON_OUTPUT_TOKENS);
+        return execute(new GeminiRequest(model, prompt, false, format, config));
+    }
+
+    private void validatePrompt(String prompt) {
         if (prompt == null || prompt.isBlank()) {
             throw new IllegalArgumentException("Prompt must not be blank");
         }
+    }
 
+    private String execute(GeminiRequest geminiRequest) {
         try {
             GeminiResponse response = client.post()
                     .uri("/v1/interactions")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(new GeminiRequest(model, prompt, false))
+                    .body(geminiRequest)
                     .retrieve()
                     .onStatus(status -> !status.is2xxSuccessful(), (request, result) -> {
                         int status = result.getStatusCode().value();

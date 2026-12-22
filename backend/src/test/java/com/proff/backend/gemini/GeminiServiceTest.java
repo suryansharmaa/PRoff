@@ -8,11 +8,13 @@ import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.util.concurrent.TimeoutException;
 
+import com.proff.backend.review.ReviewResponseSchema;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -21,6 +23,7 @@ import org.springframework.mock.http.client.MockClientHttpResponse;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
+import tools.jackson.databind.json.JsonMapper;
 
 import static com.proff.backend.gemini.GeminiException.Reason.*;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,6 +33,8 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 
 class GeminiServiceTest {
+    private final JsonMapper mapper = JsonMapper.builder().build();
+    private final ReviewResponseSchema reviewSchema = new ReviewResponseSchema(mapper);
     private MockRestServiceServer server;
     private GeminiService service;
 
@@ -70,7 +75,136 @@ class GeminiServiceTest {
     @ValueSource(strings = "  ")
     void rejectsBlankPromptsLocally(String prompt) {
         assertThrows(IllegalArgumentException.class, () -> service.generateText(prompt));
+        assertThrows(IllegalArgumentException.class, () -> service.generateJson(prompt, reviewSchema.build()));
         server.verify();
+    }
+
+    @Test
+    void sendsStructuredRequestAndReturnsOnlyModelTextInOrder() {
+        var schema = mapper.readTree("""
+                {"type":"object","properties":{"summary":{"type":"string"}},
+                 "required":["summary"],"additionalProperties":false}
+                """);
+        server.expect(requestTo("https://generativelanguage.googleapis.com/v1/interactions"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("x-goog-api-key", "test-only"))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(content().json("""
+                        {
+                          "model":"test-model","input":"Review this code","store":false,
+                          "response_format":{
+                            "type":"text","mime_type":"application/json",
+                            "schema":{"type":"object","properties":{"summary":{"type":"string"}},
+                                      "required":["summary"],"additionalProperties":false}
+                          },
+                          "generation_config":{"max_output_tokens":4096}
+                        }
+                        """, JsonCompareMode.STRICT))
+                .andRespond(withSuccess("""
+                        {"status":"completed","steps":[
+                          {"type":"thought","content":[{"type":"text","text":"hidden"}]},
+                          {"type":"model_output","content":[
+                            {"type":"text","text":"{\\"summary\\": "},
+                            {"type":"text","text":"\\"OK\\"}"}
+                          ]}
+                        ]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(service.generateJson("Review this code", schema)).isEqualTo("{\"summary\": \"OK\"}");
+        server.verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"summary\":\"No issues\",\"findings\":[]}",
+            """
+            {"summary":"One concern","findings":[{"title":"Repeated checks","severity":"LOW",
+            "category":"MAINTAINABILITY","lineNumber":null,"explanation":"The check is duplicated.",
+            "suggestedFix":"Extract the check."}]}
+            """,
+            "{malformed"
+    })
+    void sendsFullReviewSchemaAndPreservesRawOutput(String output) {
+        var schema = reviewSchema.build();
+        server.expect(requestTo("https://generativelanguage.googleapis.com/v1/interactions"))
+                .andExpect(content().json("""
+                        {"model":"test-model","input":"Review","store":false,
+                         "response_format":{"type":"text","mime_type":"application/json","schema":%s},
+                         "generation_config":{"max_output_tokens":4096}}
+                        """.formatted(schema), JsonCompareMode.STRICT))
+                .andRespond(withSuccess("""
+                        {"status":"completed","steps":[{"type":"model_output",
+                        "content":[{"type":"text","text":%s}]}]}
+                        """.formatted(mapper.writeValueAsString(output)), MediaType.APPLICATION_JSON));
+
+        assertThat(service.generateJson("Review", schema)).isEqualTo(output);
+        server.verify();
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"null", "{}", "[]", "\"private-schema\""})
+    void rejectsInvalidSchemasBeforeSending(String json) {
+        var schema = json == null ? null : mapper.readTree(json);
+
+        var failure = assertThrows(IllegalArgumentException.class, () -> service.generateJson("Review", schema));
+        assertThat(failure).hasMessage("Schema must be a non-empty JSON object");
+        server.verify();
+    }
+
+    @Test
+    void omitsPromptAndSchemaFromStructuredRequestDiagnostics() {
+        var format = new GeminiRequest.ResponseFormat("text", "application/json", reviewSchema.build());
+        var request = new GeminiRequest("test-model", "private-source", false, format,
+                new GeminiRequest.GenerationConfig(4096));
+
+        assertThat(request.toString()).isEqualTo("GeminiRequest[model=test-model, store=false]");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"400,API_ERROR", "429,RATE_LIMITED", "500,API_ERROR", "504,TIMEOUT"})
+    void reportsStructuredHttpFailuresWithoutFallback(int status, GeminiException.Reason reason) {
+        server.expect(anything()).andRespond(withStatus(HttpStatus.valueOf(status)).body("private-body"));
+        assertThat(assertJsonFailure(reason).getStatusCode()).isEqualTo(status);
+    }
+
+    @Test
+    void reportsStructuredReadTimeout() {
+        server.expect(anything()).andRespond(withException(new SocketTimeoutException("private-body")));
+        assertJsonFailure(TIMEOUT);
+    }
+
+    @Test
+    void reportsStructuredConnectionFailure() {
+        server.expect(anything()).andRespond(withException(new ConnectException("private-body")));
+        assertJsonFailure(NETWORK_ERROR);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{malformed", """
+            {"status":"completed","steps":[{"type":"model_output","content":[{"type":"text","text":""}]}]}
+            """})
+    void rejectsInvalidStructuredResponseEnvelope(String body) {
+        server.expect(anything()).andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+        assertJsonFailure(INVALID_RESPONSE);
+    }
+
+    @Test
+    void rejectsIncompleteInteractionWithPartialJson() {
+        server.expect(anything()).andRespond(withSuccess("""
+                {"status":"incomplete","steps":[{"type":"model_output","content":[{"type":"text","text":"{"}]}]}
+                """, MediaType.APPLICATION_JSON));
+        assertJsonFailure(API_ERROR);
+    }
+
+    private GeminiException assertJsonFailure(GeminiException.Reason reason) {
+        var failure = assertThrows(GeminiException.class,
+                () -> service.generateJson("private-source", reviewSchema.build()));
+        assertThat(failure.getReason()).isEqualTo(reason);
+        assertThat(failure).hasNoCause().hasMessageNotContaining("test-only")
+                .hasMessageNotContaining("private-body").hasMessageNotContaining("private-source");
+        server.verify();
+        return failure;
     }
 
     @ParameterizedTest
