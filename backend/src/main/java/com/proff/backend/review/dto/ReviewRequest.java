@@ -1,7 +1,15 @@
 package com.proff.backend.review.dto;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
 public record ReviewRequest(
+        @NotBlank(message = "Language is required.")
+        @Size(max = 50, message = "Language must not exceed {max} characters.")
         String language,
+
+        @NotBlank(message = "Code is required.")
+        @Size(max = 10_000, message = "Code must not exceed {max} characters.")
         String code
 ) {
     @Override
