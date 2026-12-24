@@ -114,9 +114,21 @@ class ReviewControllerTest {
     @ParameterizedTest
     @MethodSource("validRequests")
     void preservesInputAndReturnsEmptyFindings(ReviewRequest input) throws Exception {
+        assertSuccessfulRequest(mapper.writeValueAsString(input), input);
+    }
+
+    @Test
+    void preservesEscapedNamesAndSourceTextInReverseFieldOrder() throws Exception {
+        String body = """
+                {"c\\u006fde":"  \\tπ 🚀\\r\\n{\\"code\\":\\"x\\"}\\r\\\\path\\n  ","langu\\u0061ge":" Java "}
+                """ + " \t\r\n";
+        assertSuccessfulRequest(body, new ReviewRequest(" Java ", "  \tπ 🚀\r\n{\"code\":\"x\"}\r\\path\n  "));
+    }
+
+    private void assertSuccessfulRequest(String body, ReviewRequest input) throws Exception {
         when(reviewService.review(input)).thenReturn(new ReviewResponse("No issues.", List.of()));
 
-        mockMvc.perform(jsonPost(mapper.writeValueAsString(input)))
+        mockMvc.perform(jsonPost(body))
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(APPLICATION_JSON))
                 .andExpect(content().json("""
@@ -128,6 +140,8 @@ class ReviewControllerTest {
 
     static Stream<ReviewRequest> validRequests() {
         return Stream.of(new ReviewRequest("J".repeat(50), "x".repeat(10_000)),
+                new ReviewRequest("123", "true"),
+                new ReviewRequest("false", "null"),
                 new ReviewRequest(" Java ", "  first\n\n\tsecond  \n"),
                 new ReviewRequest("Java", "\tfirst\r\n\r\nsecond  "),
                 new ReviewRequest("Java", "first\rsecond\r"),
@@ -177,6 +191,69 @@ class ReviewControllerTest {
             "{\"language\":\"Java\",\"code\":{}}"})
     void rejectsMissingOrUnreadableBody(String body) throws Exception {
         assertUnreadable(jsonPost(body));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"extra\":null,\"language\":\"Java\",\"code\":\"x\"}",
+            "{\"language\":\"Java\",\"extra\":{},\"code\":\"x\"}",
+            "{\"language\":\"Java\",\"code\":\"x\",\"extra\":[]}",
+            "{\"Language\":\"Java\",\"code\":\"x\"}",
+            "{\"language\":\"Java\",\"Code\":\"x\"}",
+            "{\"language\":\"Java\",\"code\":\"x\",\"LANGUAGE\":\"Java\"}",
+            "{\"language\":\"Java\",\"code\":\"x\",\"CODE\":\"x\"}",
+            "{\"language\":\" \",\"unexpected\":1}"
+    })
+    void rejectsUnexpectedOrIncorrectlyCasedNames(String body) throws Exception {
+        assertUnreadable(jsonPost(body));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"language\":\"Java\",\"language\":\"Java\",\"code\":\"x\"}",
+            "{\"language\":\"Java\",\"code\":\"x\",\"language\":\"Go\"}",
+            "{\"code\":\"x\",\"code\":\"y\",\"language\":\"Java\"}",
+            "{\"language\":\"Java\",\"code\":null,\"code\":\"x\"}",
+            "{\"language\":\"Java\",\"code\":\"x\",\"code\":null}",
+            "{\"language\":null,\"language\":\"Java\",\"code\":\"x\"}",
+            "{\"language\":\"Java\",\"code\":\"x\",\"c\\u006fde\":\"y\"}",
+            "{\"\\u0063ode\":\"x\",\"code\":\"y\",\"language\":\"Java\"}",
+            "{\"l\\u0061nguage\":\"Java\",\"\\u006canguage\":\"Go\",\"code\":\"x\"}"
+    })
+    void rejectsDuplicateDecodedNames(String body) throws Exception {
+        assertUnreadable(jsonPost(body));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"123", "-1", "1.25", "1e3", "true", "false", "[]", "[\"Java\"]", "{}", "{\"value\":\"x\"}"})
+    void rejectsNonStringValuesForEitherField(String value) throws Exception {
+        assertUnreadable(jsonPost("{\"language\":" + value + ",\"code\":\"x\"}"));
+        assertUnreadable(jsonPost("{\"language\":\"Java\",\"code\":" + value + "}"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"x\"", "123", "true", "false", "[{}]",
+            "{\"language\":\"Java\" \"code\":\"x\"}", "{\"language\":\"Java\",\"code\":\"x\",}",
+            "{\"language\":\"Java\",\"code\":\"\\q\"}", "{\"language\":\"Java\",\"code\":\"abc"})
+    void rejectsInvalidRootsAndMalformedJson(String body) throws Exception {
+        assertUnreadable(jsonPost(body));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "[]", "true", "null", "1", "\"text\"", "garbage", "{"})
+    void rejectsTrailingContent(String suffix) throws Exception {
+        assertUnreadable(jsonPost(BODY + suffix));
+    }
+
+    @Test
+    void keepsStructuralErrorDetailsOutOfResponsesAndLogs(CapturedOutput output) throws Exception {
+        String body = "{\"language\":\"PRIVATE_LANGUAGE\",\"code\":\"PRIVATE_SOURCE\"";
+        assertUnreadable(jsonPost(body + ",\"PRIVATE_NAME\":\"PRIVATE_VALUE\"}"));
+        assertUnreadable(jsonPost(body + ",\"code\":\"PRIVATE_DUPLICATE\"}"));
+        assertUnreadable(jsonPost("{\"language\":\"PRIVATE_LANGUAGE\",\"code\":{\"x\":\"PRIVATE_NESTED\"}}"));
+        assertUnreadable(jsonPost(body + ",\"extra\":PRIVATE_MALFORMED}"));
+        assertUnreadable(jsonPost(body + "} PRIVATE_TRAILING"));
+        assertThat(output.getAll()).doesNotContain("PRIVATE_");
     }
 
     @Test
