@@ -3,8 +3,12 @@ package com.proff.backend.gemini;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -17,6 +21,7 @@ import static com.proff.backend.gemini.GeminiException.Reason.*;
 
 @Service
 public class GeminiService {
+    private static final Logger log = LoggerFactory.getLogger(GeminiService.class);
     private static final int MAX_JSON_OUTPUT_TOKENS = 4096;
 
     private final RestClient client;
@@ -50,14 +55,37 @@ public class GeminiService {
     }
 
     private String execute(GeminiRequest geminiRequest) {
+        var diagnostics = new RequestDiagnostics();
+        long start = System.nanoTime();
+        try {
+            String text = send(geminiRequest, diagnostics);
+            diagnostics.success = true;
+            return text;
+        } catch (GeminiException ex) {
+            diagnostics.reason = ex.getReason();
+            throw ex;
+        } finally {
+            long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            logRequest(geminiRequest, diagnostics, durationMs);
+        }
+    }
+
+    private String send(GeminiRequest geminiRequest, RequestDiagnostics diagnostics) {
         try {
             GeminiResponse response = client.post()
                     .uri("/v1/interactions")
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(geminiRequest)
                     .retrieve()
-                    .onStatus(status -> !status.is2xxSuccessful(), (request, result) -> {
-                        int status = result.getStatusCode().value();
+                    .onStatus(status -> true, (request, result) -> {
+                        var code = result.getStatusCode();
+                        int status = code.value();
+                        if (status >= 100 && status <= 599) {
+                            diagnostics.httpStatus = status;
+                        }
+                        if (code.is2xxSuccessful()) {
+                            return;
+                        }
                         var reason = switch (status) {
                             case 429 -> RATE_LIMITED;
                             case 408, 504 -> TIMEOUT;
@@ -69,6 +97,7 @@ public class GeminiService {
             if (response == null) {
                 throw new GeminiException(INVALID_RESPONSE);
             }
+            diagnostics.response = response;
             return response.generatedText();
         } catch (RestClientException ex) {
             // Spring can wrap I/O failures during response reading in a plain RestClientException.
@@ -81,5 +110,48 @@ public class GeminiService {
             }
             throw new GeminiException(INVALID_RESPONSE);
         }
+    }
+
+    private static class RequestDiagnostics {
+        Integer httpStatus;
+        GeminiResponse response;
+        boolean success;
+        GeminiException.Reason reason;
+    }
+
+    private void logRequest(GeminiRequest request, RequestDiagnostics diagnostics, long durationMs) {
+        try {
+            var response = diagnostics.response;
+            String failureReason = diagnostics.reason == null ? "UNEXPECTED" : diagnostics.reason.name();
+            log.atLevel(diagnostics.success ? Level.INFO : Level.WARN).log(
+                    "Gemini request model={} mode={} outcome={} httpStatus={} interactionStatus={} durationMs={} "
+                            + "inputTokens={} outputTokens={} thoughtTokens={} totalTokens={} reason={}",
+                    "gemini-4-hydrogen".equals(model) ? "gemini-4-hydrogen" : "unknown",
+                    request.responseFormat() == null ? "TEXT" : "JSON",
+                    diagnostics.success ? "SUCCESS" : "FAILURE",
+                    numberOrNa(diagnostics.httpStatus), safeStatus(response), durationMs,
+                    numberOrNa(response == null ? null : response.inputTokens()),
+                    numberOrNa(response == null ? null : response.outputTokens()),
+                    numberOrNa(response == null ? null : response.thoughtTokens()),
+                    numberOrNa(response == null ? null : response.totalTokens()),
+                    diagnostics.success ? "na" : failureReason);
+        } catch (RuntimeException ignored) {
+            // Diagnostics must never replace a generation result or its original failure.
+        }
+    }
+
+    private static String numberOrNa(Integer value) {
+        return value == null ? "na" : value.toString();
+    }
+
+    private static String safeStatus(GeminiResponse response) {
+        if (response == null || response.status() == null) {
+            return "na";
+        }
+        return switch (response.status()) {
+            case "completed", "failed", "cancelled", "incomplete", "in_progress",
+                    "requires_action", "requires_continuation" -> response.status();
+            default -> "unknown";
+        };
     }
 }

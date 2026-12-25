@@ -131,19 +131,33 @@ class ManualCodeReviewIntegrationTest {
     }
 
     @Test
-    void returnsEmptyFindings() throws Exception {
+    void returnsEmptyFindings(CapturedOutput output) throws Exception {
         expectInteraction().andRespond(withSuccess(completed(EMPTY_REVIEW), APPLICATION_JSON));
         submit(REQUEST).andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(APPLICATION_JSON))
                 .andExpect(content().json(EMPTY_REVIEW, JsonCompareMode.STRICT));
+        assertThat(diagnostic(output)).contains("mode=JSON outcome=SUCCESS", "inputTokens=na", "totalTokens=na");
     }
 
     @Test
-    void preservesNumberedSourceAndReturnsOnlyValidatedModelFindings() throws Exception {
+    void malformedUsageDoesNotChangeReview(CapturedOutput output) throws Exception {
+        var interaction = mapper.createObjectNode();
+        interaction.put("status", "completed");
+        interaction.set("steps", mapper.readTree(completed(EMPTY_REVIEW)).get("steps"));
+        interaction.putObject("usage").put("total_tokens", "PRIVATE_COUNTER").put("total_output_tokens", 8);
+        expectInteraction().andRespond(withSuccess(interaction.toString(), APPLICATION_JSON));
+        submit(REQUEST).andExpect(status().isOk())
+                .andExpect(content().json(EMPTY_REVIEW, JsonCompareMode.STRICT));
+        assertThat(diagnostic(output)).contains("outcome=SUCCESS", "outputTokens=8", "totalTokens=na");
+    }
+
+    @Test
+    void preservesNumberedSourceAndReturnsOnlyValidatedModelFindings(CapturedOutput output) throws Exception {
         String source = "  int n = 0; // PRIVATE_SOURCE π 🚀\\path\r\n\n\tint x = 1 / n;\rquery(\"id=\" + input);  \n";
         int split = REVIEW.indexOf("findings");
         String interaction = """
-                {"status":"completed","steps":[
+                {"status":"completed","usage":{"total_input_tokens":615,"total_output_tokens":184,
+                    "total_thought_tokens":932,"total_tokens":1731},"steps":[
                   {"type":"thought","content":[{"type":"text","text":"PRIVATE_INTERACTION"}]},
                   {"type":"model_output","content":[{"type":"text","text":%s},{"type":"text","text":%s}]}
                 ]}
@@ -186,6 +200,8 @@ class ManualCodeReviewIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(APPLICATION_JSON))
                 .andExpect(content().json(REVIEW, JsonCompareMode.STRICT));
+        assertThat(diagnostic(output)).contains("INFO", "mode=JSON outcome=SUCCESS httpStatus=200",
+                "interactionStatus=completed", "inputTokens=615 outputTokens=184 thoughtTokens=932 totalTokens=1731");
     }
 
     @Test
@@ -197,10 +213,11 @@ class ManualCodeReviewIntegrationTest {
     }
 
     @Test
-    void rejectsBlankLanguageBeforeGemini() throws Exception {
+    void rejectsBlankLanguageBeforeGemini(CapturedOutput output) throws Exception {
         assertProblem("""
                 {"language":" ","code":"PRIVATE_SOURCE"}
                 """, BAD_REQUEST, "VALIDATION_FAILED", "One or more request fields are invalid.");
+        assertThat(output.getAll()).doesNotContain("Gemini request model=");
     }
 
     @Test
@@ -213,10 +230,19 @@ class ManualCodeReviewIntegrationTest {
 
     @ParameterizedTest
     @MethodSource("upstreamFailures")
-    void mapsUpstreamFailureWithoutRetry(ResponseCreator response, HttpStatus status, String code, String detail)
+    void mapsUpstreamFailureWithoutRetry(ResponseCreator response, HttpStatus status, String code, String detail,
+                                         CapturedOutput output)
             throws Exception {
         expectInteraction().andRespond(response);
         assertProblem(REQUEST, status, code, detail);
+        assertThat(diagnostic(output)).contains("WARN", "mode=JSON outcome=FAILURE");
+    }
+
+    @Test
+    void keepsServiceUnavailableStatusInternal(CapturedOutput output) throws Exception {
+        expectInteraction().andRespond(withStatus(SERVICE_UNAVAILABLE).body("PRIVATE_UPSTREAM_BODY"));
+        assertProblem(REQUEST, BAD_GATEWAY, "AI_API_ERROR", API_DETAIL);
+        assertThat(diagnostic(output)).contains("WARN", "httpStatus=503 interactionStatus=na", "reason=API_ERROR");
     }
 
     static Stream<Arguments> upstreamFailures() {
@@ -248,18 +274,28 @@ class ManualCodeReviewIntegrationTest {
     }
 
     @Test
-    void rejectsIncompleteInteractionEvenWithUsableText() throws Exception {
-        String interaction = completed(EMPTY_REVIEW).replace("\"completed\"", "\"incomplete\"");
+    void rejectsIncompleteInteractionEvenWithUsableText(CapturedOutput output) throws Exception {
+        String interaction = completed(EMPTY_REVIEW).replace("\"completed\"",
+                "\"incomplete\",\"usage\":{\"total_thought_tokens\":3000}");
         expectInteraction().andRespond(withSuccess(interaction, APPLICATION_JSON));
         assertProblem(REQUEST, BAD_GATEWAY, "AI_API_ERROR", API_DETAIL);
+        assertThat(diagnostic(output)).contains("WARN", "httpStatus=200 interactionStatus=incomplete",
+                "thoughtTokens=3000", "reason=API_ERROR");
     }
 
     @ParameterizedTest
     @MethodSource("invalidReviews")
-    void rejectsInvalidGeneratedReviewWithoutReturningPartialFindings(String review) throws Exception {
+    void rejectsInvalidGeneratedReviewWithoutReturningPartialFindings(String review, CapturedOutput output) throws Exception {
         expectInteraction().andRespond(withSuccess(completed(review), APPLICATION_JSON));
         assertProblem(REQUEST, BAD_GATEWAY, "INVALID_REVIEW_RESPONSE",
                 "The generated review could not be validated. Please try again later.");
+        assertThat(diagnostic(output)).contains("outcome=SUCCESS httpStatus=200 interactionStatus=completed");
+    }
+
+    private String diagnostic(CapturedOutput output) {
+        var events = output.getAll().lines().filter(line -> line.contains("Gemini request model=")).toList();
+        assertThat(events).hasSize(1);
+        return events.getFirst();
     }
 
     static Stream<String> invalidReviews() {
