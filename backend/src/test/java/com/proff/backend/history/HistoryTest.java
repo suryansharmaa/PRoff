@@ -5,7 +5,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-import com.proff.backend.review.ReviewService;
+import com.proff.backend.gemini.GeminiService;
 import com.proff.backend.review.dto.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
@@ -27,7 +27,7 @@ class HistoryTest {
     HistoryController history;
 
     @MockitoBean
-    ReviewService reviews;
+    GeminiService gemini;
 
     MockMvc mvc;
 
@@ -38,8 +38,9 @@ class HistoryTest {
 
     @Test
     void persistsOnlyReviewResultAndEnforcesOwnerBoundaries() throws Exception {
-        var response = new ReviewResponse("No findings", List.of());
-        when(reviews.review(any())).thenReturn(response);
+        when(gemini.generateJson(anyString(), any())).thenReturn("""
+            {"summary":"No findings","findings":[]}
+            """);
         mvc.perform(
             post("/api/reviews")
                 .contentType("application/json")
@@ -92,7 +93,9 @@ class HistoryTest {
         var csrf = new tools.jackson.databind.ObjectMapper().readTree(start.getResponse().getContentAsString())
             .get("csrf").stringValue();
         String marker = UUID.randomUUID().toString();
-        when(reviews.review(any())).thenReturn(new ReviewResponse(marker, List.of()));
+        when(gemini.generateJson(anyString(), any())).thenReturn("""
+            {"summary":"%s","findings":[]}
+            """.formatted(marker));
         mvc.perform(post("/api/reviews").session(session).header("Origin", "http://localhost").header("X-CSRF-TOKEN", csrf)
             .contentType("application/json").content("{\"language\":\"Java\",\"code\":\"int x = 1;\"}"))
             .andExpect(status().isOk());
@@ -106,12 +109,27 @@ class HistoryTest {
     }
 
     @Test
+    void invalidGeneratedLinesNeverReachHistory() throws Exception {
+        long before = store.count();
+        when(gemini.generateJson(anyString(), any())).thenReturn("""
+            {"summary":"Bad line","findings":[{"title":"Issue","category":"BUG","severity":"HIGH",
+             "lineNumber":2,"explanation":"Invalid position","suggestedFix":"Fix"}]}
+            """);
+        mvc.perform(post("/api/reviews").contentType("application/json")
+            .content("{\"language\":\"Java\",\"code\":\"int n;\"}"))
+            .andExpect(status().isBadGateway())
+            .andExpect(jsonPath("$.code").value("INVALID_REVIEW_RESPONSE"));
+        verify(gemini, times(1)).generateJson(anyString(), any());
+        assertThat(store.count()).isEqualTo(before);
+    }
+
+    @Test
     void rejectsInvalidInputWithoutSavingOrCallingAI() throws Exception {
         long before = store.count();
         mvc.perform(post("/api/reviews").contentType("application/json").content("{}")).andExpect(
             status().isBadRequest()
         );
-        verifyNoInteractions(reviews);
+        verifyNoInteractions(gemini);
         assertThat(store.count()).isEqualTo(before);
     }
 
@@ -120,7 +138,7 @@ class HistoryTest {
         mvc.perform(post("/api/reviews").header("Origin", "https://untrusted.invalid")
             .contentType("application/json").content("{\"language\":\"Java\",\"code\":\"int n;\"}"))
             .andExpect(status().isForbidden());
-        verifyNoInteractions(reviews);
+        verifyNoInteractions(gemini);
     }
 
     @Test
