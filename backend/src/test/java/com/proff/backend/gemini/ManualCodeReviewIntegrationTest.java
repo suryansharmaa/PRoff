@@ -58,7 +58,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.config.location=optional:classpath:/manual-review-test-only.properties",
         "gemini.api.key=PRIVATE_TEST_KEY", "gemini.api.model=test-model"
 })
-@Import({ReviewService.class, ReviewPromptBuilder.class, ReviewResponseSchema.class,
+@Import({com.proff.backend.SecurityConfig.class, ReviewService.class, ReviewPromptBuilder.class, ReviewResponseSchema.class,
         ReviewResponseParser.class, GeminiService.class, ManualCodeReviewIntegrationTest.GeminiHttp.class})
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @ExtendWith(OutputCaptureExtension.class)

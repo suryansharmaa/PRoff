@@ -58,6 +58,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                     "Provide a valid JSON request body with language and code fields.");
         } else {
             problem = switch (status.value()) {
+                case 401 -> createProblem(status, "UNAUTHORIZED", "Sign in again to reconnect GitHub.");
+                case 502 -> createProblem(status, "UPSTREAM_ERROR", "The external service is unavailable. Check access and try again later.");
                 case 404 -> createProblem(status, "NOT_FOUND", "The requested resource was not found.");
                 case 405 -> createProblem(status, "METHOD_NOT_ALLOWED",
                         "The HTTP method is not supported for this endpoint.");
