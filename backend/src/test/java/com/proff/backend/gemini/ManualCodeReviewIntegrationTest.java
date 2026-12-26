@@ -169,7 +169,7 @@ class ManualCodeReviewIntegrationTest {
             assertThat(body).isEqualTo(mapper.readTree("""
                     {"model":"test-model","input":%s,"store":false,
                      "response_format":{"type":"text","mime_type":"application/json","schema":%s},
-                     "generation_config":{"max_output_tokens":4096}}
+                     "generation_config":{"max_output_tokens":4096,"thinking_level":"medium"}}
                     """.formatted(mapper.writeValueAsString(prompt), schema.build())));
             assertThat(body.toString()).doesNotContain("PRIVATE_TEST_KEY");
             var format = body.at("/response_format/schema");

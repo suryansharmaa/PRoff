@@ -109,7 +109,7 @@ class GeminiServiceTest {
                             "schema":{"type":"object","properties":{"summary":{"type":"string"}},
                                       "required":["summary"],"additionalProperties":false}
                           },
-                          "generation_config":{"max_output_tokens":4096}
+                          "generation_config":{"max_output_tokens":4096,"thinking_level":"medium"}
                         }
                         """, JsonCompareMode.STRICT))
                 .andRespond(withSuccess("""
@@ -124,6 +124,39 @@ class GeminiServiceTest {
 
         assertThat(service.generateJson("Review this code", schema)).isEqualTo("{\"summary\": \"OK\"}");
         server.verify();
+    }
+
+    @Test
+    void appliesMediumThinkingOnlyToStructuredGeneration(CapturedOutput output) {
+        var schema = mapper.readTree("""
+                {"type":"object"}
+                """);
+        server.expect(content().json("""
+                {"model":"test-model","input":"PRIVATE_JSON_PROMPT","store":false,
+                 "response_format":{"type":"text","mime_type":"application/json","schema":{"type":"object"}},
+                 "generation_config":{"max_output_tokens":4096,"thinking_level":"medium"}}
+                """, JsonCompareMode.STRICT))
+                .andRespond(withSuccess("""
+                        {"status":"completed","steps":[{"type":"model_output",
+                         "content":[{"type":"text","text":"{\\"summary\\":\\"PRIVATE_JSON_RESULT\\"}"}]}]}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(content().json("""
+                {"model":"test-model","input":"PRIVATE_TEXT_PROMPT","store":false}
+                """, JsonCompareMode.STRICT))
+                .andRespond(withSuccess("""
+                        {"status":"completed","steps":[{"type":"model_output",
+                         "content":[{"type":"text","text":"PRIVATE_TEXT_RESULT"}]}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(service.generateJson("PRIVATE_JSON_PROMPT", schema)).isEqualTo("{\"summary\":\"PRIVATE_JSON_RESULT\"}");
+        assertThat(service.generateText("PRIVATE_TEXT_PROMPT")).isEqualTo("PRIVATE_TEXT_RESULT");
+        server.verify();
+
+        var events = output.getAll().lines().filter(line -> line.contains("Gemini request model=")).toList();
+        assertThat(events).hasSize(2);
+        assertThat(events.getFirst()).contains("mode=JSON outcome=SUCCESS");
+        assertThat(events.getLast()).contains("mode=TEXT outcome=SUCCESS");
+        assertThat(output.getAll()).doesNotContain("PRIVATE_", "test-only");
     }
 
     @ParameterizedTest
@@ -142,7 +175,7 @@ class GeminiServiceTest {
                 .andExpect(content().json("""
                         {"model":"test-model","input":"Review","store":false,
                          "response_format":{"type":"text","mime_type":"application/json","schema":%s},
-                         "generation_config":{"max_output_tokens":4096}}
+                         "generation_config":{"max_output_tokens":4096,"thinking_level":"medium"}}
                         """.formatted(schema), JsonCompareMode.STRICT))
                 .andRespond(withSuccess("""
                         {"status":"completed","steps":[{"type":"model_output",
@@ -169,7 +202,7 @@ class GeminiServiceTest {
     void omitsPromptAndSchemaFromStructuredRequestDiagnostics() {
         var format = new GeminiRequest.ResponseFormat("text", "application/json", reviewSchema.build());
         var request = new GeminiRequest("test-model", "private-source", false, format,
-                new GeminiRequest.GenerationConfig(4096));
+                new GeminiRequest.GenerationConfig(4096, "medium"));
 
         assertThat(request.toString()).isEqualTo("GeminiRequest[model=test-model, store=false]");
     }
@@ -369,9 +402,10 @@ class GeminiServiceTest {
         server.verify();
     }
 
-    @Test
-    void logsOnlyValidatedUsageAndConfiguredModel(CapturedOutput output) {
-        configureService("gemini-4-hydrogen");
+    @ParameterizedTest
+    @ValueSource(strings = {"gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"})
+    void logsOnlyValidatedUsageAndConfiguredModel(String model, CapturedOutput output) {
+        configureService(model);
         String body = """
                 {"model":"PRIVATE_REMOTE","status":"completed","usage":{"total_input_tokens":7,
                  "total_output_tokens":2,"total_thought_tokens":0,"total_tokens":12,"extra":"PRIVATE_EXTRA"},
@@ -382,7 +416,7 @@ class GeminiServiceTest {
                 .header("X-Trace", "PRIVATE_HEADER").body(body));
         assertThat(service.generateText("PRIVATE_PROMPT")).isEqualTo("PRIVATE_RESULT");
         server.verify();
-        assertThat(event(output)).contains("INFO", "model=gemini-4-hydrogen mode=TEXT outcome=SUCCESS httpStatus=201",
+        assertThat(event(output)).contains("INFO", "model=" + model + " mode=TEXT outcome=SUCCESS httpStatus=201",
                 "inputTokens=7 outputTokens=2 thoughtTokens=0 totalTokens=12 reason=na");
         assertThat(output.getAll()).doesNotContain("PRIVATE_", "test-only", "X-Trace", "x-goog-api-key");
         assertThat(mapper.readValue(body, GeminiResponse.class).toString()).isEqualTo("GeminiResponse[redacted]");

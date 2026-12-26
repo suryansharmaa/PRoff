@@ -23,6 +23,7 @@ import static com.proff.backend.gemini.GeminiException.Reason.*;
 public class GeminiService {
     private static final Logger log = LoggerFactory.getLogger(GeminiService.class);
     private static final int MAX_JSON_OUTPUT_TOKENS = 4096;
+    private static final String JSON_THINKING_LEVEL = "medium";
 
     private final RestClient client;
     private final String model;
@@ -44,7 +45,7 @@ public class GeminiService {
         }
 
         var format = new GeminiRequest.ResponseFormat("text", "application/json", schema);
-        var config = new GeminiRequest.GenerationConfig(MAX_JSON_OUTPUT_TOKENS);
+        var config = new GeminiRequest.GenerationConfig(MAX_JSON_OUTPUT_TOKENS, JSON_THINKING_LEVEL);
         return execute(new GeminiRequest(model, prompt, false, format, config));
     }
 
@@ -126,7 +127,10 @@ public class GeminiService {
             log.atLevel(diagnostics.success ? Level.INFO : Level.WARN).log(
                     "Gemini request model={} mode={} outcome={} httpStatus={} interactionStatus={} durationMs={} "
                             + "inputTokens={} outputTokens={} thoughtTokens={} totalTokens={} reason={}",
-                    "gemini-4-hydrogen".equals(model) ? "gemini-4-hydrogen" : "unknown",
+                    switch (model) {
+                        case "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite" -> model;
+                        case null, default -> "unknown";
+                    },
                     request.responseFormat() == null ? "TEXT" : "JSON",
                     diagnostics.success ? "SUCCESS" : "FAILURE",
                     numberOrNa(diagnostics.httpStatus), safeStatus(response), durationMs,

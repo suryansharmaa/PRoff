@@ -19,7 +19,10 @@ record GeminiRequest(
     record ResponseFormat(String type, @JsonProperty("mime_type") String mimeType, JsonNode schema) {
     }
 
-    record GenerationConfig(@JsonProperty("max_output_tokens") int maxOutputTokens) {
+    record GenerationConfig(
+            @JsonProperty("max_output_tokens") int maxOutputTokens,
+            @JsonProperty("thinking_level") String thinkingLevel
+    ) {
     }
 
     @Override
