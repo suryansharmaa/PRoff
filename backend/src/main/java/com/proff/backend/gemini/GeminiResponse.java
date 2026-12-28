@@ -2,13 +2,47 @@ package com.proff.backend.gemini;
 
 import java.util.List;
 
+import tools.jackson.databind.JsonNode;
+
 import static com.proff.backend.gemini.GeminiException.Reason.*;
 
-record GeminiResponse(String status, List<Step> steps) {
+record GeminiResponse(String status, List<Step> steps, JsonNode usage) {
     record Step(String type, List<Content> content) {
     }
 
     record Content(String type, String text) {
+    }
+
+    @Override
+    public String toString() {
+        return "GeminiResponse[redacted]";
+    }
+
+    Integer inputTokens() {
+        return tokenCount("total_input_tokens");
+    }
+
+    Integer outputTokens() {
+        return tokenCount("total_output_tokens");
+    }
+
+    Integer thoughtTokens() {
+        return tokenCount("total_thought_tokens");
+    }
+
+    Integer totalTokens() {
+        return tokenCount("total_tokens");
+    }
+
+    private Integer tokenCount(String field) {
+        if (usage == null || !usage.isObject()) {
+            return null;
+        }
+        var value = usage.get(field);
+        if (value == null || !value.isIntegralNumber() || !value.canConvertToInt()) {
+            return null;
+        }
+        return value.intValue() >= 0 ? value.intValue() : null;
     }
 
     String generatedText() {
