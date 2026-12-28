@@ -46,7 +46,7 @@ public class SecurityConfig {
             )
         );
         if (env.matchesProfiles("github")) {
-            var allowed = GitHubUserIds.parse(env.getRequiredProperty("GITHUB_USER_IDS"));
+            var allowed = GitHubUserIds.parseOptional(env.getProperty("GITHUB_USER_IDS"));
             http.csrf(c -> c.ignoringRequestMatchers("/api/webhooks/github"))
                 .authorizeHttpRequests(a ->
                     a
@@ -64,7 +64,7 @@ public class SecurityConfig {
                             new AuthorizationDecision(
                                 auth.get() instanceof
                                     org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken &&
-                                    allowed.contains(auth.get().getName())
+                                    (allowed.isEmpty() || allowed.contains(auth.get().getName()))
                             )
                         )
                 )

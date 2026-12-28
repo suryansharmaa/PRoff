@@ -106,4 +106,36 @@ class GitHubClientTest {
             .hasMessageStartingWith("GitHub installation token response");
         server.verify();
     }
+
+    @Test
+    void loadsPrivateKeyFromInlinePemWithEscapedNewlinesAndFilePathFallback() throws Exception {
+        var generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        var original = generator.generateKeyPair().getPrivate();
+        String base64 = java.util.Base64.getMimeEncoder(64, new byte[] { '\n' }).encodeToString(original.getEncoded());
+        String pem = "-----BEGIN PRIVATE KEY-----\n" + base64 + "\n-----END PRIVATE KEY-----\n";
+        String escaped = pem.replace("\n", "\\n");
+
+        // Inline PEM takes precedence even if path is invalid/missing.
+        var fromInline = GitHubClient.loadPrivateKey("missing.pem", escaped);
+        assertThat(fromInline.getEncoded()).isEqualTo(original.getEncoded());
+
+        // Falls back to file path when inline PEM is blank.
+        java.nio.file.Path tempFile = java.nio.file.Files.createTempFile("proff-test-key-", ".pem");
+        try {
+            java.nio.file.Files.writeString(tempFile, pem);
+            var fromFile = GitHubClient.loadPrivateKey(tempFile.toString(), "   ");
+            assertThat(fromFile.getEncoded()).isEqualTo(original.getEncoded());
+        } finally {
+            java.nio.file.Files.deleteIfExists(tempFile);
+        }
+
+        // Fails fast with sanitized message when neither is configured or key is invalid.
+        assertThatThrownBy(() -> GitHubClient.loadPrivateKey("", " "))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("GITHUB_PRIVATE_KEY");
+        assertThatThrownBy(() -> GitHubClient.loadPrivateKey("", "SECRET_NOT_A_PEM"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageNotContaining("SECRET_NOT_A_PEM");
+    }
 }

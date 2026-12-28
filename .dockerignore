@@ -1,0 +1,14 @@
+.git
+.idea
+backend/.idea
+backend/.env
+backend/target
+frontend/node_modules
+frontend/dist
+frontend/test-results
+*.log
+*.pem
+*.key
+*.p8
+*.der
+PROJECT_AUDIT_REPORT.md

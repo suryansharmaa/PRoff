@@ -23,4 +23,20 @@ class GitHubUserIdsTest {
         assertThatThrownBy(() -> GitHubUserIds.parse(raw))
             .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = { "   " })
+    void parseOptionalAllowsUnsetOrBlankForOpenMode(String raw) {
+        assertThat(GitHubUserIds.parseOptional(raw)).isEmpty();
+    }
+
+    @Test
+    void parseOptionalValidatesNonBlankValues() {
+        assertThat(GitHubUserIds.parseOptional(" 45 , , 87 ")).containsExactlyInAnyOrder("45", "87");
+        assertThatThrownBy(() -> GitHubUserIds.parseOptional(" , , "))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GitHubUserIds.parseOptional("45,bad"))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
 }

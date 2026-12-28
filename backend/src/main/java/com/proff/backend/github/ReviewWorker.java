@@ -36,14 +36,14 @@ class ReviewWorker {
         ReviewStore jobs,
         ReviewService reviews,
         ObjectMapper mapper,
-        @org.springframework.beans.factory.annotation.Value("${GITHUB_USER_IDS}") String owners
+        @org.springframework.beans.factory.annotation.Value("${GITHUB_USER_IDS:}") String owners
     ) {
         this.github = github;
         this.connections = connections;
         this.jobs = jobs;
         this.reviews = reviews;
         this.mapper = mapper;
-        this.allowedOwners = GitHubUserIds.parse(owners);
+        this.allowedOwners = GitHubUserIds.parseOptional(owners);
     }
 
     @Scheduled(fixedDelay = 6000)
@@ -108,7 +108,7 @@ class ReviewWorker {
         String sha = key[2];
         var repo = connections.findById(Long.parseLong(key[0])).orElse(null);
         if (
-            repo == null || !allowedOwners.contains(repo.ownerId) ||
+            repo == null || (!allowedOwners.isEmpty() && !allowedOwners.contains(repo.ownerId)) ||
             !repo.enabled ||
             !repo.ownerId.equals(job.ownerId()) ||
             !repo.fullName.equals(job.repository())

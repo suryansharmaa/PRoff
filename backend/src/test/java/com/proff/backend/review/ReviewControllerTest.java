@@ -52,7 +52,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@org.springframework.context.annotation.Import(com.proff.backend.SecurityConfig.class)
+@org.springframework.context.annotation.Import({
+        com.proff.backend.SecurityConfig.class,
+        ReviewRateLimiter.class
+})
 @WebMvcTest(ReviewController.class)
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @ExtendWith(OutputCaptureExtension.class)
