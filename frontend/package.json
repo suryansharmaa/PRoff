@@ -1,0 +1,35 @@
+{
+  "name": "frontend",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "npm run build && node --test test/dashboard.test.mjs",
+    "build": "tsc --noEmit && vite build",
+    "dev": "vite",
+    "test:browser": "playwright test test/workspace.spec.ts --workers=1 --reporter=line"
+  },
+  "keywords": [],
+  "type": "module",
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.0",
+    "@fontsource-variable/plus-jakarta-sans": "^6.0.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "lucide-react": "^0.577.0",
+    "motion": "^15.0.3",
+    "prismjs": "^1.30.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  },
+  "private": true,
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/prismjs": "^1.26.6",
+    "axe-core": "^4.14.1",
+    "jsdom": "^26.1.0"
+  }
+}
