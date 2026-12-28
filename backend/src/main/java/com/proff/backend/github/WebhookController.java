@@ -1,5 +1,6 @@
 package com.proff.backend.github;
 
+import com.proff.backend.GitHubUserIds;
 import com.proff.backend.history.*;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -23,7 +24,7 @@ class WebhookController {
     private final ReviewStore jobs;
     private final Connections connections;
     private final ObjectMapper mapper;
-    private final java.util.List<String> allowedOwners;
+    private final Set<String> allowedOwners;
 
     WebhookController(
         @Value("${proff.github.webhook-secret}") String key,
@@ -39,7 +40,7 @@ class WebhookController {
         this.jobs = jobs;
         this.connections = connections;
         this.mapper = mapper;
-        this.allowedOwners = java.util.List.of(owners.split(","));
+        this.allowedOwners = GitHubUserIds.parse(owners);
     }
 
     @PostMapping("/api/webhooks/github")

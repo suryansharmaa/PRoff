@@ -1,11 +1,21 @@
 package com.proff.backend.github;
 
+import com.proff.backend.GitHubUserIds;
+import com.proff.backend.gemini.GeminiException;
 import com.proff.backend.history.*;
 import com.proff.backend.review.*;
 import com.proff.backend.review.dto.ReviewRequest;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
+import java.time.Instant;
+import java.util.Set;
+import java.util.concurrent.TimeoutException;
 import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.*;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.ResourceAccessException;
 import tools.jackson.databind.*;
 
 @Component
@@ -18,7 +28,7 @@ class ReviewWorker {
     private final ReviewStore jobs;
     private final ReviewService reviews;
     private final ObjectMapper mapper;
-    private final java.util.List<String> allowedOwners;
+    private final Set<String> allowedOwners;
 
     ReviewWorker(
         GitHubClient github,
@@ -33,22 +43,51 @@ class ReviewWorker {
         this.jobs = jobs;
         this.reviews = reviews;
         this.mapper = mapper;
-        this.allowedOwners = java.util.List.of(owners.split(","));
+        this.allowedOwners = GitHubUserIds.parse(owners);
     }
 
     @Scheduled(fixedDelay = 6000)
     void next() {
-        jobs.markInterrupted(java.time.Instant.now().minusSeconds(3600));
+        Instant now = Instant.now();
+        jobs.markInterrupted(now.minusSeconds(3600));
         var job = jobs.findFirstByStateOrderByCreatedAtAsc("QUEUED").orElse(null);
-        if (job == null || jobs.claim(job.id()) != 1) return;
+        if (job == null || jobs.claim(job.id(), now) != 1) return;
+        job.markStarted(now);
         try {
             run(job);
         } catch (InvalidReviewRequestException ex) {
             job.finish("SKIPPED", null);
         } catch (Exception ex) {
-            job.finish("FAILED", null);
+            job.finish("FAILED", null, classifyError(ex));
         }
         jobs.save(job);
+    }
+
+    static String classifyError(Exception ex) {
+        if (ex instanceof GeminiException gemini) {
+            return switch (gemini.getReason()) {
+                case RATE_LIMITED -> "RATE_LIMITED";
+                case TIMEOUT -> "TIMEOUT";
+                case API_ERROR, NETWORK_ERROR, INVALID_RESPONSE -> "UPSTREAM_ERROR";
+            };
+        }
+        if (ex instanceof HttpClientErrorException.Unauthorized || ex instanceof HttpClientErrorException.Forbidden) {
+            return "AUTH_FAILED";
+        }
+        if (ex instanceof HttpClientErrorException.TooManyRequests) {
+            return "RATE_LIMITED";
+        }
+        if (ex instanceof HttpStatusCodeException) {
+            return "UPSTREAM_ERROR";
+        }
+        if (ex instanceof ResourceAccessException access) {
+            if (access.contains(HttpTimeoutException.class) || access.contains(SocketTimeoutException.class)
+                    || access.contains(TimeoutException.class)) {
+                return "TIMEOUT";
+            }
+            return "UPSTREAM_ERROR";
+        }
+        return "INTERNAL_ERROR";
     }
 
     private boolean current(JsonNode pull, Connection repo, String sha) {
@@ -74,6 +113,7 @@ class ReviewWorker {
             !repo.ownerId.equals(job.ownerId()) ||
             !repo.fullName.equals(job.repository())
         ) return;
+        if (job.pullNumber() == null || job.pullNumber() < 1) return;
         String token = github.installationToken(repo);
         String path = "/repos/" + repo.fullName + "/pulls/" + job.pullNumber();
         var pull = github.get(path, token);
@@ -108,7 +148,7 @@ class ReviewWorker {
             github.publish(path, token, sha, comments);
             job.finish("POSTED", json);
         } catch (Exception ex) {
-            job.finish("POST_FAILED", json);
+            job.finish("POST_FAILED", json, classifyError(ex));
         }
     }
 }

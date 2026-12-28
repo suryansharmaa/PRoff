@@ -29,6 +29,12 @@ public class ReviewEntry {
 
     String state;
 
+    @Column(name = "started_at")
+    Instant startedAt;
+
+    @Column(name = "error_code", length = 64)
+    String errorCode;
+
     @Column(columnDefinition = "text")
     String result;
 
@@ -45,9 +51,19 @@ public class ReviewEntry {
         this.state = "QUEUED";
     }
 
+    public void markStarted(Instant startedAt) {
+        this.state = "RUNNING";
+        this.startedAt = startedAt;
+    }
+
     public void finish(String state, String result) {
+        finish(state, result, null);
+    }
+
+    public void finish(String state, String result, String errorCode) {
         this.state = state;
         this.result = result;
+        this.errorCode = errorCode;
     }
 
     public UUID id() {
@@ -58,7 +74,7 @@ public class ReviewEntry {
         return repository;
     }
 
-    public int pullNumber() {
+    public Integer pullNumber() {
         return pullNumber;
     }
 
@@ -68,5 +84,13 @@ public class ReviewEntry {
 
     public String ownerId() {
         return ownerId;
+    }
+
+    public Instant startedAt() {
+        return startedAt;
+    }
+
+    public String errorCode() {
+        return errorCode;
     }
 }

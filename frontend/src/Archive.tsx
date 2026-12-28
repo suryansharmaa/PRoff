@@ -11,6 +11,19 @@ import {
 } from "lucide-react";
 import { api, Session, Entry } from "./api";
 import { Results } from "./Results";
+const errorMessages: Record<string, string> = {
+  RATE_LIMITED: "Rate limit reached. Try again later.",
+  TIMEOUT: "The request timed out before completing.",
+  AUTH_FAILED: "GitHub authorization failed. Check app access.",
+  UPSTREAM_ERROR: "An upstream service returned an error.",
+  INTERRUPTED: "Processing was interrupted. The job was not retried.",
+  INTERNAL_ERROR: "An unexpected internal error occurred.",
+};
+
+function describeError(code?: string | null): string {
+  return (code && errorMessages[code]) || "";
+}
+
 export function Archive({
   session,
   initial,
@@ -230,14 +243,22 @@ export function Archive({
               <small>Line numbers refer to the combined diff.</small>
             )}
             {entry.state === "POST_FAILED" && (
-              <p role="alert">Review saved. GitHub comment delivery failed.</p>
+              <p role="alert">
+                Review saved. GitHub comment delivery failed.
+                {describeError(entry.errorCode)
+                  ? " " + describeError(entry.errorCode)
+                  : ""}
+              </p>
             )}
             {entry.result ? (
               <Results key={entry.id} review={entry.result} />
             ) : (
               <p>
                 {entry.state === "FAILED"
-                  ? "Review failed. Check GitHub access and service availability."
+                  ? "Review failed." +
+                    (describeError(entry.errorCode)
+                      ? " " + describeError(entry.errorCode)
+                      : " Check GitHub access and service availability.")
                   : entry.state === "INTERRUPTED"
                     ? "Processing was interrupted. The job was not retried."
                     : ["RUNNING", "QUEUED"].includes(entry.state)

@@ -46,7 +46,7 @@ public class SecurityConfig {
             )
         );
         if (env.matchesProfiles("github")) {
-            var allowed = java.util.List.of(env.getRequiredProperty("GITHUB_USER_IDS").split(","));
+            var allowed = GitHubUserIds.parse(env.getRequiredProperty("GITHUB_USER_IDS"));
             http.csrf(c -> c.ignoringRequestMatchers("/api/webhooks/github"))
                 .authorizeHttpRequests(a ->
                     a
