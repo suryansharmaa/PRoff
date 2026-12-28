@@ -31,7 +31,7 @@ class WebhookController {
         ReviewStore jobs,
         Connections connections,
         ObjectMapper mapper,
-        @org.springframework.beans.factory.annotation.Value("${GITHUB_USER_IDS}") String owners
+        @org.springframework.beans.factory.annotation.Value("${GITHUB_USER_IDS:}") String owners
     ) {
         if (key.length() < 32) throw new IllegalArgumentException(
             "Use a strong webhook secret of at least 32 characters"
@@ -40,7 +40,7 @@ class WebhookController {
         this.jobs = jobs;
         this.connections = connections;
         this.mapper = mapper;
-        this.allowedOwners = GitHubUserIds.parse(owners);
+        this.allowedOwners = GitHubUserIds.parseOptional(owners);
     }
 
     @PostMapping("/api/webhooks/github")
@@ -84,7 +84,7 @@ class WebhookController {
         }
         var repo = connections.findById(id).orElse(null);
         if (
-            repo == null || !allowedOwners.contains(repo.ownerId) ||
+            repo == null || (!allowedOwners.isEmpty() && !allowedOwners.contains(repo.ownerId)) ||
             !repo.enabled ||
             repo.installation != event.at("/installation/id").asLong(0) ||
             !repo.fullName.equals(event.at("/repository/full_name").asString("")) ||

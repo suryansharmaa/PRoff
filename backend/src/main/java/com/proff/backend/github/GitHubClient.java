@@ -30,19 +30,41 @@ class GitHubClient {
     @org.springframework.beans.factory.annotation.Autowired
     GitHubClient(
         @Value("${proff.github.app-id}") long appId,
-        @Value("${proff.github.private-key}") String path
-    ) throws Exception {
-        this(appId, readKey(path), restClient());
+        @Value("${proff.github.private-key:}") String path,
+        @Value("${proff.github.private-key-pem:}") String pem
+    ) {
+        this(appId, loadPrivateKey(path, pem), restClient());
     }
 
-    private static PrivateKey readKey(String path) throws Exception {
-        String pem = Files.readString(Path.of(path))
-            .replace("-----BEGIN PRIVATE KEY-----", "")
-            .replace("-----END PRIVATE KEY-----", "")
-            .replaceAll("\\s", "");
-        return KeyFactory.getInstance("RSA").generatePrivate(
-            new PKCS8EncodedKeySpec(Base64.getDecoder().decode(pem))
-        );
+    static PrivateKey loadPrivateKey(String path, String inlinePem) {
+        if (inlinePem != null && !inlinePem.isBlank()) {
+            return parsePrivateKey(inlinePem.replace("\\n", "\n"));
+        }
+        if (path != null && !path.isBlank()) {
+            try {
+                return parsePrivateKey(Files.readString(Path.of(path)));
+            } catch (Exception ex) {
+                throw new IllegalStateException("Failed to read GitHub App private key file.");
+            }
+        }
+        throw new IllegalStateException("Configure GITHUB_PRIVATE_KEY or GITHUB_PRIVATE_KEY_PATH for GitHub mode.");
+    }
+
+    private static PrivateKey parsePrivateKey(String rawPem) {
+        try {
+            String pem = rawPem
+                .replace("-----BEGIN PRIVATE KEY-----", "")
+                .replace("-----END PRIVATE KEY-----", "")
+                .replaceAll("\\s", "");
+            if (pem.isEmpty()) {
+                throw new IllegalArgumentException("Empty private key.");
+            }
+            return KeyFactory.getInstance("RSA").generatePrivate(
+                new PKCS8EncodedKeySpec(Base64.getDecoder().decode(pem))
+            );
+        } catch (Exception ex) {
+            throw new IllegalStateException("Invalid GitHub App private key. Provide an unencrypted PKCS#8 RSA PEM.");
+        }
     }
 
     private static RestClient restClient() {

@@ -7,6 +7,7 @@ import java.util.Map;
 import com.proff.backend.gemini.GeminiException;
 import com.proff.backend.review.InvalidReviewRequestException;
 import com.proff.backend.review.InvalidReviewResponseException;
+import com.proff.backend.review.ReviewRateLimitExceededException;
 import jakarta.servlet.http.HttpServletResponse;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -107,6 +108,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     public ResponseEntity<Object> handleInvalidReviewResponse() {
         return problemResponse(HttpStatus.BAD_GATEWAY, "INVALID_REVIEW_RESPONSE",
                 "The generated review could not be validated. Please try again later.");
+    }
+
+    @ExceptionHandler(ReviewRateLimitExceededException.class)
+    public ResponseEntity<Object> handleRateLimitExceeded(ReviewRateLimitExceededException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(Math.max(1L, ex.getRetryAfterSeconds())))
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(createProblem(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED",
+                        "Too many review requests. Please try again later."));
     }
 
     @ExceptionHandler(GeminiException.class)

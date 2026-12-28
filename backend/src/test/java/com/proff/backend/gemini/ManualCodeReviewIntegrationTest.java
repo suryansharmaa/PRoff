@@ -56,10 +56,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = ReviewController.class, properties = {
         "spring.config.location=optional:classpath:/manual-review-test-only.properties",
-        "gemini.api.key=PRIVATE_TEST_KEY", "gemini.api.model=test-model"
+        "gemini.api.key=PRIVATE_TEST_KEY", "gemini.api.model=test-model",
+        "proff.review.rate-limit.per-user-per-hour=0", "proff.review.rate-limit.global-per-day=0"
 })
-@Import({com.proff.backend.SecurityConfig.class, ReviewService.class, ReviewPromptBuilder.class, ReviewResponseSchema.class,
-        ReviewResponseParser.class, GeminiService.class, ManualCodeReviewIntegrationTest.GeminiHttp.class})
+@Import({com.proff.backend.SecurityConfig.class, com.proff.backend.review.ReviewRateLimiter.class, ReviewService.class,
+        ReviewPromptBuilder.class, ReviewResponseSchema.class, ReviewResponseParser.class, GeminiService.class,
+        ManualCodeReviewIntegrationTest.GeminiHttp.class})
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @ExtendWith(OutputCaptureExtension.class)
 @Execution(ExecutionMode.SAME_THREAD)

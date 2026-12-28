@@ -10,6 +10,13 @@ public final class GitHubUserIds {
     private GitHubUserIds() {
     }
 
+    public static Set<String> parseOptional(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Set.of();
+        }
+        return parse(raw);
+    }
+
     public static Set<String> parse(String raw) {
         if (raw == null) {
             throw new IllegalArgumentException("GITHUB_USER_IDS must contain at least one numeric GitHub user ID.");
