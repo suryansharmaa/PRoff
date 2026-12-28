@@ -43,3 +43,10 @@ logs/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Local release package
+release/
+test-results/
+playwright-report/
+*.p8
+*.der
