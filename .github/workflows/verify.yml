@@ -1,0 +1,52 @@
+name: Verify PRoff
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: proff
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d proff"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: npm ci && npm test
+        working-directory: frontend
+      - run: sh mvnw -B clean verify
+        working-directory: backend
+      - name: Verify PostgreSQL persistence with mocked Gemini
+        working-directory: backend
+        env:
+          DB_PASSWORD: ci-only
+          GEMINI_API_KEY: ci-placeholder
+        run: sh mvnw -B -Dspring.config.location=file:./src/main/resources/application.properties -Dtest=HistoryTest#persistsThroughHttpAndDeletesOnlyWithSessionCsrf test
+      - name: Check packaged application in Chrome
+        env:
+          DB_PASSWORD: ci-only
+          GEMINI_API_KEY: ci-placeholder
+        run: |
+          java -jar backend/target/PRoff.jar > "$RUNNER_TEMP/proff.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --silent --show-error --fail --retry 20 --retry-connrefused --retry-delay 2 -o /dev/null http://127.0.0.1:8080/api/session
+          cd frontend
+          npm run test:browser

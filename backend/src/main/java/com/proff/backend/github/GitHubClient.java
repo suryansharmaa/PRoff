@@ -21,23 +21,36 @@ class GitHubClient {
     private final PrivateKey key;
     private final long appId;
 
+    GitHubClient(long appId, PrivateKey key, RestClient api) {
+        this.appId = appId;
+        this.key = key;
+        this.api = api;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     GitHubClient(
         @Value("${proff.github.app-id}") long appId,
         @Value("${proff.github.private-key}") String path
     ) throws Exception {
-        this.appId = appId;
+        this(appId, readKey(path), restClient());
+    }
+
+    private static PrivateKey readKey(String path) throws Exception {
         String pem = Files.readString(Path.of(path))
             .replace("-----BEGIN PRIVATE KEY-----", "")
             .replace("-----END PRIVATE KEY-----", "")
             .replaceAll("\\s", "");
-        key = KeyFactory.getInstance("RSA").generatePrivate(
+        return KeyFactory.getInstance("RSA").generatePrivate(
             new PKCS8EncodedKeySpec(Base64.getDecoder().decode(pem))
         );
+    }
+
+    private static RestClient restClient() {
         var factory = new JdkClientHttpRequestFactory(
             java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
         );
         factory.setReadTimeout(Duration.ofSeconds(15));
-        api = RestClient.builder()
+        return RestClient.builder()
             .requestFactory(factory)
             .baseUrl("https://api.github.com")
             .defaultHeader("Accept", "application/vnd.github+json")
