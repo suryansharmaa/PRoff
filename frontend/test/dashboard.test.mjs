@@ -4,7 +4,14 @@ import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { JSDOM } from "jsdom";
 
-async function screen(t, route = "", github = false, failure = false) {
+async function screen(
+  t,
+  route = "",
+  github = false,
+  failure = false,
+  sessionOverride = null,
+  historyRows = [],
+) {
   const dom = new JSDOM(readFileSync("dist/index.html", "utf8"), {
     url: "http://localhost/" + route,
     runScripts: "outside-only",
@@ -18,11 +25,14 @@ async function screen(t, route = "", github = false, failure = false) {
   w.fetch = async (url, options) => {
     calls.push([url, options]);
     if (url === "/api/session")
-      return Response.json({
-        login: github ? "" : "Local developer",
-        github,
-        csrf: "test",
-      });
+      return Response.json(
+        sessionOverride ?? {
+          login: github ? "" : "Local developer",
+          github,
+          csrf: "test",
+          slug: "",
+        },
+      );
     if (url === "/api/reviews")
       return failure
         ? Response.json({ detail: "AI service unavailable" }, { status: 502 })
@@ -41,8 +51,12 @@ async function screen(t, route = "", github = false, failure = false) {
           });
     if (url === "/api/history/stats")
       return Response.json({ total: 17, reviewed: 15, pullRequests: 3 });
+    if (url === "/api/repositories") return Response.json([]);
     if (url.startsWith("/api/history/search"))
-      return Response.json({ rows: [], pages: 0 });
+      return Response.json({
+        rows: historyRows,
+        pages: historyRows.length ? 1 : 0,
+      });
     if (url.startsWith("/api/history")) return Response.json([]);
     throw Error("Unexpected URL");
   };
@@ -124,4 +138,36 @@ test("Unknown pages have a working route back", async (t) => {
   await waitFor("Page not found");
   click("Go to dashboard");
   await waitFor("Total reviews");
+});
+test("Repositories hides install link when GitHub App slug is blank", async (t) => {
+  const { doc, waitFor } = await screen(t, "#repositories", true, false, {
+    login: "me",
+    allowed: true,
+    github: true,
+    csrf: "test",
+    slug: "   ",
+  });
+  await waitFor("GitHub App slug is not configured");
+  assert.equal(doc.querySelector('a[href*="/apps/"]'), null);
+});
+test("Archive shows sanitized error details for failed jobs", async (t) => {
+  const { waitFor } = await screen(
+    t,
+    "#history",
+    false,
+    false,
+    null,
+    [
+      {
+        id: "11111111-1111-1111-1111-111111111111",
+        createdAt: "2026-12-28T00:00:00Z",
+        language: "Diff",
+        repository: "me/sample",
+        pullNumber: 7,
+        state: "FAILED",
+        errorCode: "RATE_LIMITED",
+      },
+    ],
+  );
+  await waitFor("Rate limit reached. Try again later.");
 });

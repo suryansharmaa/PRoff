@@ -27,12 +27,12 @@ public interface ReviewStore extends JpaRepository<ReviewEntry, UUID> {
 
     @Transactional
     @Modifying
-    @Query("update ReviewEntry e set e.state='RUNNING' where e.id=?1 and e.state='QUEUED'")
-    int claim(UUID id);
+    @Query("update ReviewEntry e set e.state='RUNNING', e.startedAt=?2 where e.id=?1 and e.state='QUEUED'")
+    int claim(UUID id, java.time.Instant startedAt);
 
     @Transactional
     @Modifying
-    @Query("update ReviewEntry e set e.state='INTERRUPTED' where e.state='RUNNING' and e.createdAt < ?1")
+    @Query("update ReviewEntry e set e.state='INTERRUPTED', e.errorCode='INTERRUPTED' where e.state='RUNNING' and coalesce(e.startedAt, e.createdAt) < ?1")
     int markInterrupted(java.time.Instant cutoff);
 
     @Transactional

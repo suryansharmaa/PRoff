@@ -22,8 +22,8 @@ public class SessionController {
             principal instanceof OAuth2AuthenticationToken token
                 ? token.getPrincipal().getAttribute("login")
                 : "";
-        boolean allowed = !github || principal != null &&
-            java.util.List.of(env.getRequiredProperty("GITHUB_USER_IDS").split(",")).contains(principal.getName());
+        boolean allowed = !github || (principal != null &&
+            GitHubUserIds.parse(env.getRequiredProperty("GITHUB_USER_IDS")).contains(principal.getName()));
         return Map.of(
             "allowed", allowed,
             "github",

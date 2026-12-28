@@ -21,6 +21,7 @@ export type Entry = {
   repository?: string;
   pullNumber?: number;
   state: string;
+  errorCode?: string | null;
   result?: Review;
 };
 export type Repo = {

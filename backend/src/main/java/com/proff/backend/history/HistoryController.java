@@ -31,6 +31,7 @@ public class HistoryController {
         String repository,
         Integer pullNumber,
         String state,
+        String errorCode,
         JsonNode result
     ) {}
 
@@ -77,7 +78,7 @@ public class HistoryController {
 
     private Row row(ReviewEntry e) {
         return new Row(e.id, e.createdAt, e.language, e.repository, e.pullNumber, e.state,
-            e.result == null ? null : mapper.readTree(e.result));
+            e.errorCode, e.result == null ? null : mapper.readTree(e.result));
     }
 
     @DeleteMapping("/{id}")

@@ -51,6 +51,7 @@ class HistoryTest {
             .andExpect(jsonPath("$[0].result.summary").value("No findings"))
             .andExpect(jsonPath("$[0].code").doesNotExist());
         var entry = history.history(null, 0).getFirst();
+        assertThat(entry.pullNumber()).isNull();
         assertThat(entry.toString()).doesNotContain("PRIVATE_SOURCE");
         assertThat(history.history(() -> "other", 0)).isEmpty();
         assertThat(
@@ -153,5 +154,29 @@ class HistoryTest {
                 return req;
             })
         ).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void additiveSqlMigrationsApplyCleanlyOnH2PostgreSqlMode() throws Exception {
+        try (var conn = java.sql.DriverManager.getConnection("jdbc:h2:mem:migration_check;MODE=PostgreSQL", "sa", "");
+             var stmt = conn.createStatement()) {
+            stmt.execute("""
+                CREATE TABLE review_entry (
+                    id uuid PRIMARY KEY,
+                    owner_id varchar(255) NOT NULL,
+                    created_at timestamp with time zone NOT NULL,
+                    language varchar(255),
+                    repository varchar(255),
+                    pull_number integer,
+                    job_key varchar(255) UNIQUE,
+                    state varchar(255),
+                    result text
+                )
+                """);
+            var migration = new org.springframework.core.io.ClassPathResource("db/002-worker-diagnostics.sql");
+            org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(conn, migration);
+            // Re-running must be idempotent.
+            org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(conn, migration);
+        }
     }
 }

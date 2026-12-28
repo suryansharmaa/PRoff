@@ -63,29 +63,34 @@ class GitHubClient {
     // Connect only public repositories personally owned by the signed-in GitHub account.
     List<Repo> available(String userToken, String owner) {
         List<Repo> repos = new ArrayList<>();
-        for (var install : get("/user/installations?per_page=100", userToken).path("installations")) {
-            long id = install.path("id").asLong();
-            if (
-                install.path("app_id").asLong() != appId ||
-                !install.at("/account/id").asString().equals(owner)
-            ) continue;
-            for (int page = 1; page <= 10; page++) {
-                var list = get(
-                    "/user/installations/" + id + "/repositories?per_page=100&page=" + page,
-                    userToken
-                ).path("repositories");
-                for (var repo : list) {
-                    String name = repo.path("full_name").asString("");
-                    if (
-                        repo.path("visibility").asString("").equals("public") &&
-                        owner.equals(repo.at("/owner/id").asString()) &&
-                        name.matches("[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")
-                    ) {
-                        repos.add(new Repo(repo.path("id").asLong(), id, name));
+        for (int installPage = 1; installPage <= 10; installPage++) {
+            var installs = get("/user/installations?per_page=100&page=" + installPage, userToken)
+                .path("installations");
+            for (var install : installs) {
+                long id = install.path("id").asLong();
+                if (
+                    install.path("app_id").asLong() != appId ||
+                    !install.at("/account/id").asString().equals(owner)
+                ) continue;
+                for (int page = 1; page <= 10; page++) {
+                    var list = get(
+                        "/user/installations/" + id + "/repositories?per_page=100&page=" + page,
+                        userToken
+                    ).path("repositories");
+                    for (var repo : list) {
+                        String name = repo.path("full_name").asString("");
+                        if (
+                            repo.path("visibility").asString("").equals("public") &&
+                            owner.equals(repo.at("/owner/id").asString()) &&
+                            name.matches("[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")
+                        ) {
+                            repos.add(new Repo(repo.path("id").asLong(), id, name));
+                        }
                     }
+                    if (list.size() < 100) break;
                 }
-                if (list.size() < 100) break;
             }
+            if (!installs.isArray() || installs.size() < 100) break;
         }
         return repos;
     }
@@ -116,7 +121,14 @@ class GitHubClient {
             )
             .retrieve()
             .body(JsonNode.class);
-        return Objects.requireNonNull(response.get("token").stringValue());
+        if (response == null || !response.isObject()) {
+            throw new IllegalStateException("GitHub installation token response was missing.");
+        }
+        JsonNode token = response.get("token");
+        if (token == null || !token.isString() || token.stringValue().isBlank()) {
+            throw new IllegalStateException("GitHub installation token response did not contain a valid token.");
+        }
+        return token.stringValue();
     }
 
     JsonNode get(String path, String token) {

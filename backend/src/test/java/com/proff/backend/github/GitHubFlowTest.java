@@ -198,12 +198,87 @@ class GitHubFlowTest {
     @Test
     void failedJobIsNeverRetried() throws Exception {
         assertThat(deliver(DATA, DATA)).isEqualTo(202);
-        when(github.installationToken(any())).thenThrow(new IllegalStateException());
+        when(github.installationToken(any())).thenThrow(new IllegalStateException("SECRET_TOKEN_DETAIL"));
         var worker = new ReviewWorker(github, connections, jobs, reviews, mapper, "45");
         worker.next();
         worker.next();
         verify(github, times(1)).installationToken(any());
-        assertThat(jobs.findFirstByStateOrderByCreatedAtAsc("FAILED")).isPresent();
+        var failed = jobs.findFirstByStateOrderByCreatedAtAsc("FAILED").orElseThrow();
+        assertThat(failed.errorCode()).isEqualTo("INTERNAL_ERROR");
+        assertThat(failed.startedAt()).isNotNull();
+    }
+
+    @Test
+    void classifiesSanitizedFailureCodesForFailedAndPostFailedJobs() throws Exception {
+        assertThat(deliver(DATA, DATA)).isEqualTo(202);
+        var rateLimited = mock(com.proff.backend.gemini.GeminiException.class);
+        when(rateLimited.getReason()).thenReturn(com.proff.backend.gemini.GeminiException.Reason.RATE_LIMITED);
+        when(github.installationToken(any())).thenThrow(rateLimited);
+        new ReviewWorker(github, connections, jobs, reviews, mapper, " 45 , ").next();
+        var failed = jobs.findFirstByStateOrderByCreatedAtAsc("FAILED").orElseThrow();
+        assertThat(failed.errorCode()).isEqualTo("RATE_LIMITED");
+        jobs.deleteAll();
+
+        assertThat(deliver(DATA, DATA)).isEqualTo(202);
+        var pull = mapper.readTree("""
+            {"state":"open","draft":false,"changed_files":1,
+             "base":{"repo":{"id":1,"visibility":"public","owner":{"id":45}}},
+             "head":{"repo":{"visibility":"public"},"sha":"%s"}}
+            """.formatted(SHA));
+        var files = mapper.readTree("""
+            [{"filename":"A.java","additions":1,"patch":"@@ -8,2 +8,2 @@\\n context\\n-old\\n+bad"}]
+            """);
+        String path = "/repos/me/sample/pulls/2";
+        reset(github, reviews);
+        when(github.installationToken(any())).thenReturn("dummy");
+        when(github.get(path, "dummy")).thenReturn(pull);
+        when(github.get(path + "/files?per_page=25", "dummy")).thenReturn(files);
+        when(reviews.review(any())).thenReturn(new ReviewResponse("Saved", List.of(issue(5))));
+        doThrow(org.springframework.web.client.HttpClientErrorException.create(
+            org.springframework.http.HttpStatus.FORBIDDEN, "Forbidden",
+            org.springframework.http.HttpHeaders.EMPTY, new byte[0], null))
+            .when(github).publish(any(), any(), any(), any());
+        new ReviewWorker(github, connections, jobs, reviews, mapper, "45").next();
+        var postFailed = jobs.findFirstByStateOrderByCreatedAtAsc("POST_FAILED").orElseThrow();
+        assertThat(postFailed.errorCode()).isEqualTo("AUTH_FAILED");
+    }
+
+    @Test
+    void markInterruptedMeasuresFromStartedAtWithLegacyFallback() {
+        var now = java.time.Instant.now();
+        var recentStart = new ReviewEntry("45", "Diff", "me/sample", 1, "k1");
+        recentStart.markStarted(now.minusSeconds(300));
+        jobs.saveAndFlush(recentStart);
+
+        var staleStart = new ReviewEntry("45", "Diff", "me/sample", 2, "k2");
+        staleStart.markStarted(now.minusSeconds(7200));
+        jobs.saveAndFlush(staleStart);
+
+        // Make recentStart look old in createdAt while keeping startedAt recent.
+        org.springframework.test.util.ReflectionTestUtils.setField(recentStart, "createdAt", now.minusSeconds(7200));
+        jobs.saveAndFlush(recentStart);
+
+        int count = jobs.markInterrupted(now.minusSeconds(3600));
+        assertThat(count).isEqualTo(1);
+        assertThat(jobs.findById(staleStart.id()).orElseThrow().errorCode()).isEqualTo("INTERRUPTED");
+        assertThat(jobs.findById(recentStart.id()).orElseThrow().errorCode()).isNull();
+
+        // Legacy RUNNING row with null startedAt falls back to createdAt.
+        var legacy = new ReviewEntry("45", "Diff", "me/sample", 3, "k3");
+        org.springframework.test.util.ReflectionTestUtils.setField(legacy, "state", "RUNNING");
+        org.springframework.test.util.ReflectionTestUtils.setField(legacy, "createdAt", now.minusSeconds(7200));
+        jobs.saveAndFlush(legacy);
+        assertThat(jobs.markInterrupted(now.minusSeconds(3600))).isEqualTo(1);
+        assertThat(jobs.findById(legacy.id()).orElseThrow().errorCode()).isEqualTo("INTERRUPTED");
+    }
+
+    @Test
+    void workerGuardsNullPullNumberWithoutThrowing() {
+        var entry = new ReviewEntry("45", "Java", "me/sample", null, "1:1:" + SHA);
+        jobs.saveAndFlush(entry);
+        new ReviewWorker(github, connections, jobs, reviews, mapper, "45").next();
+        verifyNoInteractions(github, reviews);
+        assertThat(jobs.findFirstByStateOrderByCreatedAtAsc("SKIPPED")).isPresent();
     }
 
     @Autowired

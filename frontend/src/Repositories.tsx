@@ -19,7 +19,7 @@ export function Repositories({ session }: { session: Session }) {
   }
   useEffect(() => {
     if (session.github) void load();
-  }, []);
+  }, [session.github]);
   async function update(r: Repo, value: string) {
     wait(true);
     try {
@@ -51,6 +51,8 @@ export function Repositories({ session }: { session: Session }) {
         </a>
       </div>
     );
+  const slug = session.slug.trim();
+  const hasSlug = /^[A-Za-z0-9-]+$/.test(slug);
   return (
     <>
       <p>
@@ -58,14 +60,23 @@ export function Repositories({ session }: { session: Session }) {
         Gemini. Inline comments are visible on GitHub.
       </p>
       <div className="toolbar">
-        <a
-          className="primary"
-          href={
-            "https://github.com/apps/" + session.slug + "/installations/new"
-          }
-        >
-          Install GitHub App <ArrowUpRight />
-        </a>
+        {hasSlug ? (
+          <a
+            className="primary"
+            href={
+              "https://github.com/apps/" +
+              encodeURIComponent(slug) +
+              "/installations/new"
+            }
+          >
+            Install GitHub App <ArrowUpRight />
+          </a>
+        ) : (
+          <small role="status">
+            GitHub App slug is not configured. Set GITHUB_APP_SLUG to enable
+            installation.
+          </small>
+        )}
         <button disabled={busy} onClick={load}>
           Refresh <RefreshCw />
         </button>
