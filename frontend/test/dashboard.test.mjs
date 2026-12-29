@@ -73,6 +73,13 @@ async function screen(
     }
     assert.fail("Missing " + text + " in " + doc.body.textContent);
   }
+  async function waitForTitle(title) {
+    for (let i = 0; i < 100; i++) {
+      if (doc.title === title) return;
+      await sleep(12);
+    }
+    assert.equal(doc.title, title);
+  }
   function click(label) {
     const el = [...doc.querySelectorAll("button,a")].find(
       (b) => b.textContent.trim() === label,
@@ -80,7 +87,7 @@ async function screen(
     assert.ok(el && !el.disabled, label);
     el.click();
   }
-  return { doc, waitFor, click, calls };
+  return { doc, w, waitFor, waitForTitle, click, calls };
 }
 test("Landing to review, source preservation and line navigation", async (t) => {
   const { doc, waitFor, click, calls } = await screen(t);
@@ -119,9 +126,72 @@ test("Failure keeps source available without a retry", async (t) => {
   assert.equal(calls.filter(([url]) => url === "/api/reviews").length, 1);
 });
 test("GitHub workspace requires login", async (t) => {
-  const { doc, waitFor } = await screen(t, "#new", true);
+  const { doc, waitFor, waitForTitle } = await screen(t, "#new", true);
   await waitFor("Continue with GitHub");
+  await waitForTitle("Sign in · PRoff");
   assert.equal(doc.querySelector("textarea"), null);
+  assert.equal(doc.querySelector('nav[aria-label="Workspace"]'), null);
+  assert.equal(doc.querySelector('a[href="#dashboard"]'), null);
+  assert.equal(doc.querySelector('a[href="#history"]'), null);
+  assert.equal(
+    doc.querySelector('a[href="/oauth2/authorization/github"]')?.textContent.trim(),
+    "Continue with GitHub",
+  );
+  assert.equal(doc.querySelector("header .brand")?.getAttribute("href"), "/");
+  assert.ok(
+    doc.querySelector('button[aria-label="Toggle color theme"]'),
+    "Theme toggle should remain visible on sign-in screen",
+  );
+});
+
+test("Sign-in screen displays error banner when login fails", async (t) => {
+  const { doc, waitFor, waitForTitle } = await screen(
+    t,
+    "?login=failed#dashboard",
+    true,
+  );
+  await waitFor("GitHub sign-in failed.");
+  await waitForTitle("Sign in · PRoff");
+  const alert = doc.querySelector('[role="alert"]');
+  assert.ok(alert, "Expected role=alert banner");
+  assert.match(alert.textContent, /GitHub sign-in failed/);
+  assert.equal(doc.querySelector('nav[aria-label="Workspace"]'), null);
+});
+
+test("Access denied renders full-screen gate with CSRF sign-out form", async (t) => {
+  const { doc, waitFor, waitForTitle } = await screen(
+    t,
+    "#settings",
+    true,
+    false,
+    {
+      login: "unauthorized-user",
+      allowed: false,
+      github: true,
+      csrf: "csrf-token-123",
+      slug: "",
+    },
+  );
+  await waitFor("Access denied.");
+  await waitForTitle("Access denied · PRoff");
+  assert.equal(doc.querySelector('nav[aria-label="Workspace"]'), null);
+  const alert = doc.querySelector('[role="alert"]');
+  assert.ok(alert, "Expected role=alert message");
+  assert.match(alert.textContent, /unauthorized-user/);
+  assert.ok(
+    alert.classList.contains("signin-notice"),
+    "Expected centered signin-notice style",
+  );
+  const form = doc.querySelector('form[action="/logout"][method="post"]');
+  assert.ok(form, "Expected POST /logout form");
+  assert.equal(
+    form.querySelector('input[type="hidden"][name="_csrf"]')?.value,
+    "csrf-token-123",
+  );
+  assert.match(
+    form.querySelector('button[type="submit"]')?.textContent ?? "",
+    /Sign out/,
+  );
 });
 
 test("Dashboard uses account totals from the API", async (t) => {
@@ -170,4 +240,19 @@ test("Archive shows sanitized error details for failed jobs", async (t) => {
     ],
   );
   await waitFor("Rate limit reached. Try again later.");
+});
+test("Theme defaults to dark, toggles to light with persistence, and toggles back", async (t) => {
+  const { doc, w, waitFor } = await screen(t);
+  await waitFor("Get started");
+  assert.equal(doc.documentElement.dataset.theme, "dark");
+  const toggle = doc.querySelector('button[aria-label="Toggle color theme"]');
+  assert.ok(toggle, "Theme toggle button should exist");
+  toggle.click();
+  await sleep(20);
+  assert.equal(doc.documentElement.dataset.theme, "light");
+  assert.equal(w.localStorage.getItem("proff-theme"), "light");
+  toggle.click();
+  await sleep(20);
+  assert.equal(doc.documentElement.dataset.theme, "dark");
+  assert.equal(w.localStorage.getItem("proff-theme"), "dark");
 });

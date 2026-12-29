@@ -77,7 +77,7 @@ export function Repositories({ session }: { session: Session }) {
             installation.
           </small>
         )}
-        <button disabled={busy} onClick={load}>
+        <button type="button" className="secondary" disabled={busy} onClick={load}>
           Refresh <RefreshCw />
         </button>
       </div>
