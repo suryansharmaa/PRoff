@@ -33,8 +33,11 @@ function render(
 ): ReactNode {
   if (typeof token === "string") return token;
   if (Array.isArray(token)) return token.map(render);
+  const alias = token.alias
+    ? " " + (Array.isArray(token.alias) ? token.alias.join(" ") : token.alias)
+    : "";
   return (
-    <span key={i} className={"token " + token.type}>
+    <span key={i} className={"token " + token.type + alias}>
       {render(token.content)}
     </span>
   );

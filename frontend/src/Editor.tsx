@@ -87,6 +87,8 @@ export function Editor({
             ))}
           </datalist>
           <button
+            type="button"
+            className="secondary"
             disabled={busy}
             onClick={() => {
               setLanguage("Java");
@@ -97,6 +99,8 @@ export function Editor({
           </button>
           {code && <CopyButton label="Copy code" text={code} />}
           <button
+            type="button"
+            className="icon-btn danger-hover"
             title="Clear code"
             aria-label="Clear code"
             disabled={busy || !code}
@@ -138,6 +142,7 @@ export function Editor({
             {code.length.toLocaleString()} / 10,000 characters
           </small>
           <button
+            type="button"
             className="primary"
             disabled={
               busy || !code.trim() || code.length > 10000 || !language.trim()
@@ -156,7 +161,9 @@ export function Editor({
           </button>
         </div>
         {code.length > 10000 && (
-          <p role="alert">Shorten the snippet to 10,000 characters or fewer.</p>
+          <p role="alert" className="alert-text">
+            Shorten the snippet to 10,000 characters or fewer.
+          </p>
         )}
         <small className="privacy">
           <ShieldCheck /> Sent to Gemini. Use public or synthetic code without

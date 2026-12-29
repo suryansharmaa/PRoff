@@ -24,7 +24,7 @@ export function Account({
             </a>
             <form action="/logout" method="post">
               <input type="hidden" name="_csrf" value={session.csrf} />
-              <button className="primary">
+              <button className="secondary">
                 Sign out <LogOut />
               </button>
             </form>

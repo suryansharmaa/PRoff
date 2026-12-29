@@ -13,9 +13,15 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
     setTimeout(() => set(""), 2500);
   }
   return (
-    <button type="button" aria-label={label} onClick={copy} title={label}>
+    <button
+      type="button"
+      className="ghost copy-btn"
+      aria-label={label}
+      onClick={copy}
+      title={label}
+    >
       <Copy />
-      <span aria-live="polite">{message}</span>
+      {message && <span aria-live="polite">{message}</span>}
     </button>
   );
 }
@@ -36,7 +42,7 @@ export function Results({
       <h3>
         {review.findings.length === 0 ? (
           <>
-            <CheckCircle /> No findings
+            <CheckCircle className="clean-icon" /> No findings
           </>
         ) : (
           review.findings.length +
@@ -91,24 +97,35 @@ export function Results({
             (!severity || x.severity === severity),
         )
         .map((f, i) => (
-          <article key={i}>
-            <div className="flex gap-2 items-center flex-wrap">
+          <article key={i} className="finding-card">
+            <div className="finding-meta">
               <span className={"tag " + f.severity}>{f.severity}</span>
-              <small>{f.category.replaceAll("_", " ")}</small>
-              {f.lineNumber && !jump && <small>Line {f.lineNumber}</small>}
+              <span className="category-label">
+                {f.category.replaceAll("_", " ")}
+              </span>
+              {f.lineNumber && !jump && (
+                <small className="line-ref">Line {f.lineNumber}</small>
+              )}
               {f.lineNumber && jump && (
-                <button disabled={!jump} onClick={() => jump?.(f.lineNumber!)}>
+                <button
+                  type="button"
+                  className="line-btn"
+                  disabled={!jump}
+                  onClick={() => jump?.(f.lineNumber!)}
+                >
                   Line {f.lineNumber}
                 </button>
               )}
             </div>
             <h4>{f.title}</h4>
             <p>{f.explanation}</p>
-            <div className="flex justify-between">
-              <b>Suggested fix</b>
-              <CopyButton label="Copy fix" text={f.suggestedFix} />
+            <div className="fix-box">
+              <div className="fix-head">
+                <b>Suggested fix</b>
+                <CopyButton label="Copy fix" text={f.suggestedFix} />
+              </div>
+              <p className="fix-body">{f.suggestedFix}</p>
             </div>
-            <p>{f.suggestedFix}</p>
           </article>
         ))}
     </div>

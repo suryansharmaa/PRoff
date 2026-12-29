@@ -90,7 +90,11 @@ export function Archive({
   }
   return (
     <>
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <p role="status" className="status-banner">
+          {notice}
+        </p>
+      )}
       <div className="toolbar archive-tools">
         <input
           maxLength={100}
@@ -116,26 +120,37 @@ export function Archive({
           <option value="github">GitHub</option>
         </select>
         <button
+          type="button"
+          className="icon-btn"
           onClick={() => refresh((x) => x + 1)}
           aria-label="Refresh history"
+          title="Refresh history"
         >
           <RefreshCw />
         </button>
-        <button
-          disabled={!page || loading}
-          onClick={() => go(page - 1)}
-          aria-label="Previous page"
-        >
-          <ChevronLeft />
-        </button>
-        {page + 1}
-        <button
-          disabled={page + 1 >= pages || loading}
-          onClick={() => go(page + 1)}
-          aria-label="Next page"
-        >
-          <ChevronRight />
-        </button>
+        <div className="pager">
+          <button
+            type="button"
+            className="icon-btn"
+            disabled={!page || loading}
+            onClick={() => go(page - 1)}
+            aria-label="Previous page"
+            title="Previous page"
+          >
+            <ChevronLeft />
+          </button>
+          <span className="page-num">{page + 1}</span>
+          <button
+            type="button"
+            className="icon-btn"
+            disabled={page + 1 >= pages || loading}
+            onClick={() => go(page + 1)}
+            aria-label="Next page"
+            title="Next page"
+          >
+            <ChevronRight />
+          </button>
+        </div>
       </div>
       {error ? (
         <p role="alert">{error}</p>
@@ -217,17 +232,23 @@ export function Archive({
                 ),
               )}
             </div>
-            <div className="flex justify-between items-center">
-              <b>{entry.state.replaceAll("_", " ")}</b>
+            <div className="detail-meta">
+              <span className="state-label">
+                {entry.state.replaceAll("_", " ")}
+              </span>
               {!entry.repository ? (
                 <button
+                  type="button"
+                  className="icon-btn danger-hover"
                   aria-label="Delete review"
+                  title="Delete review"
                   onClick={() => remove(entry)}
                 >
                   <Trash2 />
                 </button>
               ) : (
                 <a
+                  className="secondary"
                   href={
                     "https://github.com/" +
                     entry.repository +
