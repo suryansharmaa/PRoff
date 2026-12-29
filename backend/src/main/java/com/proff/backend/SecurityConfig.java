@@ -53,6 +53,7 @@ public class SecurityConfig {
                         .requestMatchers(
                             "/",
                             "/index.html",
+                            "/favicon.svg",
                             "/assets/**",
                             "/api/session",
                             "/api/webhooks/github",
