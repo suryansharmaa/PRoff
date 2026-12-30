@@ -27,7 +27,7 @@ export function SignIn({
   theme: Theme;
   onToggleTheme: () => void;
 }) {
-  const denied = session.allowed === false;
+  const denied = Boolean(session.login) && session.allowed === false;
   const loginFailed = !denied && location.search.includes("login=failed");
 
   return (

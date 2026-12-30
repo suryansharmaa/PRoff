@@ -14,19 +14,34 @@ import org.springframework.security.web.SecurityFilterChain;
 @org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
 public class SecurityConfig {
 
+    private static String normalizePublicUrl(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed;
+    }
+
     @Bean
     @Profile("github")
     ClientRegistrationRepository registrations(
         @Value("${GITHUB_CLIENT_ID}") String id,
-        @Value("${GITHUB_CLIENT_SECRET}") String secret
+        @Value("${GITHUB_CLIENT_SECRET}") String secret,
+        @Value("${PUBLIC_URL:}") String publicUrl
     ) {
-        var github = CommonOAuth2Provider.GITHUB.getBuilder("github")
+        String base = normalizePublicUrl(publicUrl);
+        var builder = CommonOAuth2Provider.GITHUB.getBuilder("github")
             .clientId(id)
             .clientSecret(secret)
             .userNameAttributeName("id")
-            .scope(java.util.Set.of())
-            .build();
-        return new InMemoryClientRegistrationRepository(github);
+            .scope(java.util.Set.of());
+        if (!base.isEmpty()) {
+            builder.redirectUri(base + "/login/oauth2/code/github");
+        }
+        return new InMemoryClientRegistrationRepository(builder.build());
     }
 
     @Bean
@@ -47,6 +62,7 @@ public class SecurityConfig {
         );
         if (env.matchesProfiles("github")) {
             var allowed = GitHubUserIds.parseOptional(env.getProperty("GITHUB_USER_IDS"));
+            String base = normalizePublicUrl(env.getProperty("PUBLIC_URL", ""));
             http.csrf(c -> c.ignoringRequestMatchers("/api/webhooks/github"))
                 .authorizeHttpRequests(a ->
                     a
@@ -69,8 +85,12 @@ public class SecurityConfig {
                             )
                         )
                 )
-                .oauth2Login(login -> login.defaultSuccessUrl("/#dashboard", true).failureUrl("/?login=failed#dashboard"))
-                .logout(l -> l.logoutSuccessUrl("/"))
+                .oauth2Login(login ->
+                    login
+                        .defaultSuccessUrl(base + "/#dashboard", true)
+                        .failureUrl(base + "/?login=failed#dashboard")
+                )
+                .logout(l -> l.logoutSuccessUrl(base + "/"))
                 .exceptionHandling(e -> e.authenticationEntryPoint((req, res, ex) -> res.setStatus(401)));
         } else {
             // Local single-user mode. JSON-only manual submissions remain usable from Postman.

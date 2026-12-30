@@ -99,7 +99,7 @@ function App() {
     !page &&
     !["", "overview", "workbench", "reviews", "github", "contact"].includes(route);
   const isDenied = Boolean(
-    page && !error && session && session.allowed === false,
+    page && !error && session && session.login && session.allowed === false,
   );
   const isAuthGate = Boolean(
     page && !error && session && (!session.login || session.allowed === false),
